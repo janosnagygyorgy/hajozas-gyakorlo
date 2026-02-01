@@ -1,0 +1,328 @@
+# %%
+import urllib.request
+import zipfile
+import os
+import pandas as pd
+import tkinter as tk
+import random
+from PIL import Image, ImageTk
+
+
+# %%
+def download_zip(url, output_folder_name):
+    zip_name = output_folder_name + ".zip"
+
+    if not os.path.exists(output_folder_name):
+        urllib.request.urlretrieve(url, zip_name)
+        with zipfile.ZipFile(zip_name, "r") as zip_ref:
+            zip_ref.extractall(output_folder_name)
+
+
+print("Downloading zip files...")
+
+download_zip(
+    "https://vizsgakozpont.hu/uploads/2024/haj%C3%B3s_dokumentumok/haj%C3%B3z%C3%A1si_szab%C3%A1lyzat_belv%C3%ADzi_kedvtel%C3%A9si_2024_02_15.zip",
+    "hsz",
+)
+
+download_zip(
+    "https://vizsgakozpont.hu/uploads/2023/haj%C3%B3s_dokumentumok/Haj%C3%B3z%C3%A1si_ismeretek_kisg%C3%A9phaj%C3%B3_vitorl%C3%A1s_kishaj%C3%B3_2022.zip",
+    "practice",
+)
+
+# %%
+file_paths = {
+    "hsz": {
+        "root_dir": "./hsz/hajózási szabályzat belvízi kedvtelési 2024_02_15",
+        "excel_file": "Belvízi_kedvtelési_HSz_2024_02_15.xlsx",
+        "sheet_name": "2024_02_01_kérdések",
+        "df": None,
+    },
+    "kisgephajo": {
+        "root_dir": "./practice/Hajózási ismeretek smeretek kisgéphajó vitorlás kishajó 2022",
+        "excel_file": "2022_Kisgephajo.xls",
+        "sheet_name": "2022_kisgephajo",
+        "df": None,
+    },
+    "vitorlas": {
+        "root_dir": "./practice/Hajózási ismeretek smeretek kisgéphajó vitorlás kishajó 2022",
+        "excel_file": "2022_Vitorlas_kishajo.xls",
+        "sheet_name": "2022_Vitorlas_kishajo",
+        "df": None,
+    },
+}
+
+
+def get_df(name):
+    file_path = os.path.join(
+        file_paths[name]["root_dir"], file_paths[name]["excel_file"]
+    )
+    sheet_name = file_paths[name]["sheet_name"]
+
+    return pd.read_excel(file_path, sheet_name=sheet_name)
+
+
+print("Preparing datasets...")
+
+df_hsz = get_df("hsz")
+df_kisgephajo = get_df("kisgephajo")
+df_vitorlas = get_df("vitorlas")
+
+
+# %%
+def restructure(row):
+    correct = None
+    incorrects = []
+    for i in range(1, 4):
+        is_correct = row[f"Válasz{i} helyes"] == "Igen"
+        answer = row[f"Válasz{i}"]
+        if is_correct:
+            correct = answer
+        else:
+            incorrects.append(answer)
+
+    return pd.Series([correct] + incorrects)
+
+
+df_hsz[["Helyes válasz", "Rossz válasz", "Rossz válasz.1"]] = df_hsz.apply(
+    restructure, axis=1
+)
+df_hsz.drop(
+    columns=[
+        "Válasz1",
+        "Válasz1 helyes",
+        "Válasz2",
+        "Válasz2 helyes",
+        "Válasz3",
+        "Válasz3 helyes",
+        "Eredeti csatolás 1",
+    ],
+    inplace=True,
+)
+df_hsz.rename(columns={"ÚJ SORSZÁM": "Szám"}, inplace=True)
+
+
+df_kisgephajo.drop(
+    columns=[
+        "Unnamed: 5",
+        "Unnamed: 7",
+        "Kérdés 2017",
+        "Helyes válasz 2017",
+        "Rossz válasz 2017",
+        "Rossz válasz 2017.1",
+    ],
+    inplace=True,
+)
+
+df_vitorlas.drop(
+    columns=[
+        "Kérdés.1",
+        "Helyes válasz.1",
+        "Rossz válasz.2",
+        "Rossz válasz.3",
+        "Kép.1",
+        "Unnamed: 7",
+    ],
+    inplace=True,
+)
+
+file_paths["hsz"]["df"] = df_hsz
+file_paths["kisgephajo"]["df"] = df_kisgephajo
+file_paths["vitorlas"]["df"] = df_vitorlas
+
+assert set(df_hsz.columns) == set(df_kisgephajo.columns) == set(df_vitorlas.columns)
+
+
+# %%
+class MainApp(tk.Tk):
+    def __init__(
+        self,
+        data,
+    ):
+        super().__init__()
+        self.geometry("1000x400")
+        self.title("Hajózás vizsga gyakorló")
+        self.menu = tk.Menu(self)
+        self.menu.add_command(label="Menü", command=self.transition_to_menu)
+        self.menu.add_command(label="Befejezés", command=self.transition_to_finish)
+        self.menu.add_command(label="Kilépés", command=self.destroy)
+        self.config(menu=self.menu)
+        self.container = tk.Frame(self)
+        self.container.pack()
+
+        self.df_hsz = data["hsz"]["df"]
+        self.df_kisgephajo = data["kisgephajo"]["df"]
+        self.df_vitorlas = data["vitorlas"]["df"]
+        self.images_root_hsz = data["hsz"]["root_dir"]
+        self.images_root_kisgephajo = data["kisgephajo"]["root_dir"]
+        self.images_root_vitorlas = data["vitorlas"]["root_dir"]
+
+        self.selected_df = None
+        self.selected_df_name = tk.StringVar(value="Válassz témát")
+
+        self.state = "INIT"
+        self.next_state()
+
+    def df_generator(self):
+        for _, row in self.selected_df.iterrows():
+            yield row
+
+    def show_menu(self):
+        self.clear_container()
+        frame = tk.Frame(self.container)
+        frame.pack()
+
+        dropdown = tk.OptionMenu(
+            frame,
+            self.selected_df_name,
+            "Hajózási szabályzat",
+            "Kisgéphajó ismeretek",
+            "Vitorlás ismeretek",
+        )
+        dropdown.pack()
+
+        tk.Button(frame, text="Következő", command=self.next_state).pack()
+
+    def show_next_question(self):
+        self.clear_container()
+        self.current_answer = tk.StringVar(value="-1")
+
+        frame = tk.Frame(self.container)
+        frame.pack()
+
+        question_row = next(self.question_generator)
+        question = question_row["Kérdés"]
+        answers = [
+            question_row["Helyes válasz"],
+            question_row["Rossz válasz"],
+            question_row["Rossz válasz.1"],
+        ]
+        random.shuffle(answers)
+        self.correct_answer = question_row["Helyes válasz"]
+        image_name = question_row["Kép"]
+
+        tk.Label(frame, text=question, wraplength=600).pack()
+
+        try:
+            if not pd.isna(image_name):
+                img = Image.open(os.path.join(self.images_root, image_name))
+                new_image_height = 200
+                resize_ratio = new_image_height / img.height
+                img = img.resize(
+                    (int(img.width * resize_ratio), int(img.height * resize_ratio))
+                )
+                img = ImageTk.PhotoImage(image=img)
+
+                panel = tk.Label(frame, image=img)
+                panel.image = img
+                panel.pack()
+        except:
+            pass
+
+        self.answer_radio_buttons = []
+        for answer in answers:
+            if pd.isna(answer):
+                continue
+
+            answer_radio_button = tk.Radiobutton(
+                frame,
+                text=answer,
+                value=answer,
+                variable=self.current_answer,
+                disabledforeground="black",
+            )
+            self.answer_radio_buttons.append(answer_radio_button)
+            answer_radio_button.pack()
+
+        tk.Button(frame, text="Következő", command=self.next_state).pack()
+        self.points_label = tk.Label(
+            frame, text=f"{self.n_correct_answers}/{self.n_answers}"
+        )
+        self.points_label.pack()
+
+    def check_and_highlight_answer(self):
+        if self.current_answer.get() == self.correct_answer:
+            self.n_correct_answers += 1
+        self.n_answers += 1
+
+        for answer_radio_button in self.answer_radio_buttons:
+            answer_radio_button.config(state="disabled")
+            if answer_radio_button.cget("value") == self.correct_answer:
+                answer_radio_button.config(bg="green")
+            else:
+                answer_radio_button.config(bg="red")
+        self.points_label.config(text=f"{self.n_correct_answers}/{self.n_answers}")
+
+    def show_finish_screen(self):
+        self.clear_container()
+        frame = tk.Frame(self.container)
+        frame.pack()
+
+        tk.Label(
+            frame,
+            text=f"Végső pontszám: {self.n_correct_answers}/{self.n_answers} ({self.n_correct_answers/self.n_answers*100:.0f}%)",
+        ).pack()
+        tk.Button(frame, text="Következő", command=self.next_state).pack()
+
+    def transition_to_menu(self):
+        self.state = "MENU"
+        self.show_menu()
+
+    def transition_to_finish(self):
+        if not (self.state == "ANSWERING" or self.state == "CHECKING"):
+            return
+        self.state = "FINISHED"
+        self.show_finish_screen()
+
+    def next_state(self):
+        if self.state == "INIT":
+            self.transition_to_menu()
+
+        elif self.state == "MENU":
+            self.n_correct_answers = 0
+            self.n_answers = 0
+            self.points_label = None
+
+            if self.selected_df_name.get() == "Hajózási szabályzat":
+                self.selected_df = df_hsz.sample(frac=1)
+                self.images_root = self.images_root_hsz
+            elif self.selected_df_name.get() == "Kisgéphajó ismeretek":
+                self.selected_df = df_kisgephajo.sample(frac=1)
+                self.images_root = self.images_root_kisgephajo
+            elif self.selected_df_name.get() == "Vitorlás ismeretek":
+                self.selected_df = df_vitorlas.sample(frac=1)
+                self.images_root = self.images_root_vitorlas
+            else:
+                return
+
+            self.question_generator = self.df_generator()
+
+            self.state = "ANSWERING"
+            self.show_next_question()
+
+        elif self.state == "ANSWERING":
+            self.state = "CHECKING"
+            self.check_and_highlight_answer()
+
+        elif self.state == "CHECKING":
+            try:
+                self.state = "ANSWERING"
+                self.show_next_question()
+            except StopIteration:
+                self.state = "FINISHED"
+                self.show_finish_screen()
+
+        elif self.state == "FINISHED":
+            self.state = "MENU"
+            self.show_menu()
+
+    def clear_container(self):
+        for widget in self.container.winfo_children():
+            widget.destroy()
+
+
+print("Starting app...")
+
+
+root = MainApp(data=file_paths)
+root.mainloop()
