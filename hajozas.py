@@ -4,6 +4,7 @@ import zipfile
 import os
 import pandas as pd
 import tkinter as tk
+from tkinter import ttk
 import random
 from PIL import Image, ImageTk
 
@@ -31,20 +32,23 @@ download_zip(
 )
 
 # %%
-file_paths = {
+data = {
     "hsz": {
+        "name": "Hajózási szabályzat",
         "root_dir": "./hsz/hajózási szabályzat belvízi kedvtelési 2024_02_15",
         "excel_file": "Belvízi_kedvtelési_HSz_2024_02_15.xlsx",
         "sheet_name": "2024_02_01_kérdések",
         "df": None,
     },
     "kisgephajo": {
+        "name": "Kisgéphajó ismeretek",
         "root_dir": "./practice/Hajózási ismeretek smeretek kisgéphajó vitorlás kishajó 2022",
         "excel_file": "2022_Kisgephajo.xls",
         "sheet_name": "2022_kisgephajo",
         "df": None,
     },
     "vitorlas": {
+        "name": "Vitorlás ismeretek",
         "root_dir": "./practice/Hajózási ismeretek smeretek kisgéphajó vitorlás kishajó 2022",
         "excel_file": "2022_Vitorlas_kishajo.xls",
         "sheet_name": "2022_Vitorlas_kishajo",
@@ -54,10 +58,8 @@ file_paths = {
 
 
 def get_df(name):
-    file_path = os.path.join(
-        file_paths[name]["root_dir"], file_paths[name]["excel_file"]
-    )
-    sheet_name = file_paths[name]["sheet_name"]
+    file_path = os.path.join(data[name]["root_dir"], data[name]["excel_file"])
+    sheet_name = data[name]["sheet_name"]
 
     return pd.read_excel(file_path, sheet_name=sheet_name)
 
@@ -126,9 +128,9 @@ df_vitorlas.drop(
     inplace=True,
 )
 
-file_paths["hsz"]["df"] = df_hsz
-file_paths["kisgephajo"]["df"] = df_kisgephajo
-file_paths["vitorlas"]["df"] = df_vitorlas
+data["hsz"]["df"] = df_hsz
+data["kisgephajo"]["df"] = df_kisgephajo
+data["vitorlas"]["df"] = df_vitorlas
 
 assert set(df_hsz.columns) == set(df_kisgephajo.columns) == set(df_vitorlas.columns)
 
@@ -140,7 +142,7 @@ class MainApp(tk.Tk):
         data,
     ):
         super().__init__()
-        self.geometry("1000x400")
+        self.geometry("1000x500")
         self.title("Hajózás vizsga gyakorló")
         self.menu = tk.Menu(self)
         self.menu.add_command(label="Menü", command=self.transition_to_menu)
@@ -150,15 +152,12 @@ class MainApp(tk.Tk):
         self.container = tk.Frame(self)
         self.container.pack()
 
-        self.df_hsz = data["hsz"]["df"]
-        self.df_kisgephajo = data["kisgephajo"]["df"]
-        self.df_vitorlas = data["vitorlas"]["df"]
-        self.images_root_hsz = data["hsz"]["root_dir"]
-        self.images_root_kisgephajo = data["kisgephajo"]["root_dir"]
-        self.images_root_vitorlas = data["vitorlas"]["root_dir"]
+        self.data = data
 
+        self.images_root = None
         self.selected_df = None
         self.selected_df_name = tk.StringVar(value="Válassz témát")
+        self.selected_df_value = tk.StringVar(value="")
 
         self.state = "INIT"
         self.next_state()
@@ -172,15 +171,24 @@ class MainApp(tk.Tk):
         frame = tk.Frame(self.container)
         frame.pack()
 
-        dropdown = tk.OptionMenu(
+        menubutton = tk.Menubutton(
             frame,
-            self.selected_df_name,
-            "Hajózási szabályzat",
-            "Kisgéphajó ismeretek",
-            "Vitorlás ismeretek",
+            textvariable=self.selected_df_name,
+            borderwidth=1,
+            relief="raised",
+            indicatoron=True,
         )
-        dropdown.pack()
+        menu = tk.Menu(menubutton, tearoff=False)
+        menubutton.config(menu=menu)
 
+        for key in self.data.keys():
+            menu.add_radiobutton(
+                label=self.data[key]["name"],
+                variable=self.selected_df_name,
+                command=lambda k=key: self.selected_df_value.set(k),
+            )
+
+        menubutton.pack()
         tk.Button(frame, text="Következő", command=self.next_state).pack()
 
     def show_next_question(self):
@@ -201,12 +209,18 @@ class MainApp(tk.Tk):
         self.correct_answer = question_row["Helyes válasz"]
         image_name = question_row["Kép"]
 
+        tk.Label(
+            frame,
+            text=f"{self.selected_df_name.get()} ({len(self.selected_df)} kérdés)",
+            font=("Helvetica", 11),
+        ).pack()
+        ttk.Separator(frame, orient="horizontal").pack(fill="x", pady=10)
         tk.Label(frame, text=question, wraplength=600).pack()
 
         try:
             if not pd.isna(image_name):
                 img = Image.open(os.path.join(self.images_root, image_name))
-                new_image_height = 200
+                new_image_height = 250
                 resize_ratio = new_image_height / img.height
                 img = img.resize(
                     (int(img.width * resize_ratio), int(img.height * resize_ratio))
@@ -260,7 +274,7 @@ class MainApp(tk.Tk):
 
         tk.Label(
             frame,
-            text=f"Végső pontszám: {self.n_correct_answers}/{self.n_answers} ({self.n_correct_answers/self.n_answers*100:.0f}%)",
+            text=f"Végső pontszám: {self.n_correct_answers}/{self.n_answers} ({0 if self.n_answers == 0 else self.n_correct_answers/self.n_answers*100:.0f}%)",
         ).pack()
         tk.Button(frame, text="Következő", command=self.next_state).pack()
 
@@ -283,17 +297,11 @@ class MainApp(tk.Tk):
             self.n_answers = 0
             self.points_label = None
 
-            if self.selected_df_name.get() == "Hajózási szabályzat":
-                self.selected_df = df_hsz.sample(frac=1)
-                self.images_root = self.images_root_hsz
-            elif self.selected_df_name.get() == "Kisgéphajó ismeretek":
-                self.selected_df = df_kisgephajo.sample(frac=1)
-                self.images_root = self.images_root_kisgephajo
-            elif self.selected_df_name.get() == "Vitorlás ismeretek":
-                self.selected_df = df_vitorlas.sample(frac=1)
-                self.images_root = self.images_root_vitorlas
-            else:
+            selected_value = self.selected_df_value.get()
+            if selected_value == "":
                 return
+            self.selected_df = self.data[selected_value]["df"].sample(frac=1)
+            self.images_root = self.data[selected_value]["root_dir"]
 
             self.question_generator = self.df_generator()
 
@@ -324,5 +332,5 @@ class MainApp(tk.Tk):
 print("Starting app...")
 
 
-root = MainApp(data=file_paths)
+root = MainApp(data)
 root.mainloop()
