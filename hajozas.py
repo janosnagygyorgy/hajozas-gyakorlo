@@ -159,8 +159,33 @@ class MainApp(tk.Tk):
         self.selected_df_name = tk.StringVar(value="Válassz témát")
         self.selected_df_value = tk.StringVar(value="")
 
+        self.bind("<KeyPress>", self.handle_keypress)
         self.state = "INIT"
         self.next_state()
+
+    def handle_keypress(self, e: tk.Event):
+        if e.keycode == 13:  # Enter
+            self.next_state()
+        elif (e.keycode >= 49 and e.keycode <= 58) or (
+            e.keycode >= 97 and e.keycode <= 105
+        ):  # Numbers 1-9 (number row/numpad)
+            index = int(e.char) - 1
+            self.select_radio_button(index)
+        elif e.keycode == 38:  # Up
+            if self.state != "ANSWERING":
+                return
+            index = self.selected_answer_index
+            index = (
+                (index - 1) % self.n_answer_options
+                if index >= 0
+                else (self.n_answer_options - 1)
+            )
+            self.select_radio_button(index)
+        elif e.keycode == 40:  # Down
+            if self.state != "ANSWERING":
+                return
+            index = (self.selected_answer_index + 1) % self.n_answer_options
+            self.select_radio_button(index)
 
     def df_generator(self):
         for _, row in self.selected_df.iterrows():
@@ -231,13 +256,17 @@ class MainApp(tk.Tk):
                 panel.image = img
                 panel.pack()
         except:
-            pass
+            print(
+                f"ERROR: could not load image {os.path.join(self.images_root, image_name)}."
+            )
 
         self.answer_radio_buttons = []
+        self.n_answer_options = 0
         for answer in answers:
             if pd.isna(answer):
                 continue
 
+            self.n_answer_options += 1
             answer_radio_button = tk.Radiobutton(
                 frame,
                 text=answer,
@@ -253,6 +282,23 @@ class MainApp(tk.Tk):
             frame, text=f"{self.n_correct_answers}/{self.n_answers}"
         )
         self.points_label.pack()
+
+    @property
+    def selected_answer_index(self):
+        if self.state != "ANSWERING":
+            return -1
+        for i, answer_radio_button in enumerate(self.answer_radio_buttons):
+            if answer_radio_button.cget("value") == self.current_answer.get():
+                return i
+        return -1
+
+    def select_radio_button(self, index):
+        if self.state != "ANSWERING":
+            return
+        if index < 0 or index >= len(self.answer_radio_buttons):
+            return
+
+        self.answer_radio_buttons[index].select()
 
     def check_and_highlight_answer(self):
         if self.current_answer.get() == self.correct_answer:
