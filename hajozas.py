@@ -145,8 +145,12 @@ class MainApp(tk.Tk):
         self.geometry("1000x500")
         self.title("Hajózás vizsga gyakorló")
         self.menu = tk.Menu(self)
-        self.menu.add_command(label="Menü", command=self.transition_to_menu)
-        self.menu.add_command(label="Befejezés", command=self.transition_to_finish)
+        self.menu.add_command(
+            label="Menü", command=lambda: self.transition_to_state("MENU")
+        )
+        self.menu.add_command(
+            label="Befejezés", command=lambda: self.transition_to_state("FINISHED")
+        )
         self.menu.add_command(label="Kilépés", command=self.destroy)
         self.config(menu=self.menu)
         self.container = tk.Frame(self)
@@ -155,41 +159,16 @@ class MainApp(tk.Tk):
         self.data = data
 
         self.images_root = None
-        self.selected_df = None
-        self.selected_df_name = tk.StringVar(value="Válassz témát")
-        self.selected_df_value = tk.StringVar(value="")
+        self.df = None
+        self.selected_df_name = tk.StringVar(
+            value="Válassz témát"
+        )  # only used to display user-facing options in the main menu
+        self.selected_df_value = tk.StringVar(
+            value=""
+        )  # the actual values (not visible to the user) that the menu selects
 
-        self.bind("<KeyPress>", self.handle_keypress)
-        self.state = "INIT"
-        self.next_state()
-
-    def handle_keypress(self, e: tk.Event):
-        if e.keycode == 13:  # Enter
-            self.next_state()
-        elif (e.keycode >= 49 and e.keycode <= 58) or (
-            e.keycode >= 97 and e.keycode <= 105
-        ):  # Numbers 1-9 (number row/numpad)
-            index = int(e.char) - 1
-            self.select_radio_button(index)
-        elif e.keycode == 38:  # Up
-            if self.state != "ANSWERING":
-                return
-            index = self.selected_answer_index
-            index = (
-                (index - 1) % self.n_answer_options
-                if index >= 0
-                else (self.n_answer_options - 1)
-            )
-            self.select_radio_button(index)
-        elif e.keycode == 40:  # Down
-            if self.state != "ANSWERING":
-                return
-            index = (self.selected_answer_index + 1) % self.n_answer_options
-            self.select_radio_button(index)
-
-    def df_generator(self):
-        for _, row in self.selected_df.iterrows():
-            yield row
+        self.state = "MENU"
+        self.show_menu()
 
     def show_menu(self):
         self.clear_container()
@@ -210,41 +189,42 @@ class MainApp(tk.Tk):
             menu.add_radiobutton(
                 label=self.data[key]["name"],
                 variable=self.selected_df_name,
-                command=lambda k=key: self.selected_df_value.set(k),
+                command=lambda key=key: self.selected_df_value.set(key),
             )
 
         menubutton.pack()
-        tk.Button(frame, text="Következő", command=self.next_state).pack()
+        tk.Button(
+            frame,
+            text="Következő",
+            command=lambda: self.transition_to_state("ANSWERING"),
+        ).pack()
 
-    def show_next_question(self):
+    def show_question(self, question_idx):
+        if question_idx < 0 or question_idx >= len(self.questions):
+            return
+
         self.clear_container()
+        self.current_question_idx = question_idx
         self.current_answer = tk.StringVar(value="-1")
 
         frame = tk.Frame(self.container)
         frame.pack()
 
-        question_row = next(self.question_generator)
-        question = question_row["Kérdés"]
-        answers = [
-            question_row["Helyes válasz"],
-            question_row["Rossz válasz"],
-            question_row["Rossz válasz.1"],
-        ]
-        random.shuffle(answers)
-        self.correct_answer = question_row["Helyes válasz"]
-        image_name = question_row["Kép"]
+        question = self.questions[question_idx]
+        answers = self.answer_options[question_idx]
+        image_filename = self.image_filenames[question_idx]
 
         tk.Label(
             frame,
-            text=f"{self.selected_df_name.get()} ({len(self.selected_df)} kérdés)",
+            text=f"{self.selected_df_name.get()} ({len(self.questions)} kérdés)",
             font=("Helvetica", 11),
         ).pack()
         ttk.Separator(frame, orient="horizontal").pack(fill="x", pady=10)
-        tk.Label(frame, text=question, wraplength=600).pack()
+        tk.Label(frame, text=f"{question_idx+1}. {question}", wraplength=600).pack()
 
-        try:
-            if not pd.isna(image_name):
-                img = Image.open(os.path.join(self.images_root, image_name))
+        if not pd.isna(image_filename):
+            try:
+                img = Image.open(os.path.join(self.images_root, image_filename))
                 new_image_height = 250
                 resize_ratio = new_image_height / img.height
                 img = img.resize(
@@ -255,10 +235,10 @@ class MainApp(tk.Tk):
                 panel = tk.Label(frame, image=img)
                 panel.image = img
                 panel.pack()
-        except:
-            print(
-                f"ERROR: could not load image {os.path.join(self.images_root, image_name)}."
-            )
+            except:
+                print(
+                    f"ERROR: could not load image {os.path.join(self.images_root, image_filename)}."
+                )
 
         self.answer_radio_buttons = []
         self.n_answer_options = 0
@@ -277,41 +257,26 @@ class MainApp(tk.Tk):
             self.answer_radio_buttons.append(answer_radio_button)
             answer_radio_button.pack()
 
-        tk.Button(frame, text="Következő", command=self.next_state).pack()
+        if self.is_question_checked(self.current_question_idx):
+            # TODO: change this to select_radio_button
+            for answer_radio_button in self.answer_radio_buttons:
+                if (
+                    answer_radio_button.cget("value")
+                    == self.user_answers[self.current_question_idx].get()
+                ):
+                    answer_radio_button.select()
+            self.highlight_answer()
+
+        tk.Button(
+            frame,
+            text="Következő",
+            command=self.check_or_next_question,
+        ).pack()
+        tk.Button(frame, text="Előző", command=self.show_previous_question).pack()
         self.points_label = tk.Label(
             frame, text=f"{self.n_correct_answers}/{self.n_answers}"
         )
         self.points_label.pack()
-
-    @property
-    def selected_answer_index(self):
-        if self.state != "ANSWERING":
-            return -1
-        for i, answer_radio_button in enumerate(self.answer_radio_buttons):
-            if answer_radio_button.cget("value") == self.current_answer.get():
-                return i
-        return -1
-
-    def select_radio_button(self, index):
-        if self.state != "ANSWERING":
-            return
-        if index < 0 or index >= len(self.answer_radio_buttons):
-            return
-
-        self.answer_radio_buttons[index].select()
-
-    def check_and_highlight_answer(self):
-        if self.current_answer.get() == self.correct_answer:
-            self.n_correct_answers += 1
-        self.n_answers += 1
-
-        for answer_radio_button in self.answer_radio_buttons:
-            answer_radio_button.config(state="disabled")
-            if answer_radio_button.cget("value") == self.correct_answer:
-                answer_radio_button.config(bg="green")
-            else:
-                answer_radio_button.config(bg="red")
-        self.points_label.config(text=f"{self.n_correct_answers}/{self.n_answers}")
 
     def show_finish_screen(self):
         self.clear_container()
@@ -322,53 +287,106 @@ class MainApp(tk.Tk):
             frame,
             text=f"Végső pontszám: {self.n_correct_answers}/{self.n_answers} ({0 if self.n_answers == 0 else self.n_correct_answers/self.n_answers*100:.0f}%)",
         ).pack()
-        tk.Button(frame, text="Következő", command=self.next_state).pack()
+        tk.Button(
+            frame, text="Következő", command=lambda: self.transition_to_state("MENU")
+        ).pack()
 
-    def transition_to_menu(self):
-        self.state = "MENU"
-        self.show_menu()
+    def is_question_checked(self, question_idx):
+        return question_idx < self.n_answers
 
-    def transition_to_finish(self):
-        if not (self.state == "ANSWERING" or self.state == "CHECKING"):
-            return
-        self.state = "FINISHED"
-        self.show_finish_screen()
-
-    def next_state(self):
-        if self.state == "INIT":
-            self.transition_to_menu()
-
-        elif self.state == "MENU":
-            self.n_correct_answers = 0
-            self.n_answers = 0
-            self.points_label = None
-
-            selected_value = self.selected_df_value.get()
-            if selected_value == "":
-                return
-            self.selected_df = self.data[selected_value]["df"].sample(frac=1)
-            self.images_root = self.data[selected_value]["root_dir"]
-
-            self.question_generator = self.df_generator()
-
-            self.state = "ANSWERING"
+    def check_or_next_question(self):
+        if self.is_question_checked(self.current_question_idx):
             self.show_next_question()
-
-        elif self.state == "ANSWERING":
-            self.state = "CHECKING"
+        else:
             self.check_and_highlight_answer()
 
-        elif self.state == "CHECKING":
-            try:
-                self.state = "ANSWERING"
-                self.show_next_question()
-            except StopIteration:
-                self.state = "FINISHED"
-                self.show_finish_screen()
+    def show_next_question(self):
+        self.show_question(self.current_question_idx + 1)
 
-        elif self.state == "FINISHED":
+    def show_previous_question(self):
+        self.show_question(self.current_question_idx - 1)
+
+    def check_and_highlight_answer(self):
+        self.check_answer()
+        self.highlight_answer()
+        self.display_points()
+
+    def check_answer(self):
+        self.user_answers.append(self.current_answer)
+        correct_answer = self.correct_answers[self.current_question_idx]
+        if self.current_answer.get() == correct_answer:
+            self.n_correct_answers += 1
+        self.n_answers += 1
+
+    def highlight_answer(self):
+        correct_answer = self.correct_answers[self.current_question_idx]
+        for answer_radio_button in self.answer_radio_buttons:
+            answer_radio_button.config(state="disabled")
+            if answer_radio_button.cget("value") == correct_answer:
+                answer_radio_button.config(bg="green")
+            else:
+                answer_radio_button.config(bg="red")
+
+    def display_points(self):
+        self.points_label.config(text=f"{self.n_correct_answers}/{self.n_answers}")
+
+    def transition_to_state(self, state):
+        if state == "ANSWERING":
+            self.n_correct_answers = 0
+            self.n_answers = 0
+            self.user_answers = []
+            self.current_question_idx = 0
+            self.points_label = None
+
+            selected_df_value = self.selected_df_value.get()
+            if selected_df_value == "":
+                return
+
+            df = self.data[selected_df_value]["df"].sample(frac=1)
+            (
+                self.questions,
+                self.answer_options,
+                self.correct_answers,
+                self.image_filenames,
+            ) = self.create_question_lists(df)
+
+            self.images_root = self.data[selected_df_value]["root_dir"]
+
+            self.state = "ANSWERING"
+            self.show_question(self.current_question_idx)
+
+        elif state == "MENU":
             self.state = "MENU"
             self.show_menu()
+
+        elif state == "FINISHED":
+            self.state = "FINISHED"
+            self.show_finish_screen()
+            if not (self.state == "ANSWERING" or self.state == "CHECKING"):
+                return
+
+    def create_question_lists(self, df):
+        questions = []
+        answer_options = []
+        correct_answers = []
+        image_filenames = []
+        for _, row in df.iterrows():
+            question = row["Kérdés"]
+            correct_answer = row["Helyes válasz"]
+            answers = [
+                correct_answer,
+                row["Rossz válasz"],
+                row["Rossz válasz.1"],
+            ]
+            random.shuffle(answers)
+            image_filename = row["Kép"]
+
+            questions.append(question)
+            answer_options.append(answers)
+            correct_answers.append(correct_answer)
+            image_filenames.append(image_filename)
+
+        return questions, answer_options, correct_answers, image_filenames
 
     def clear_container(self):
         for widget in self.container.winfo_children():
