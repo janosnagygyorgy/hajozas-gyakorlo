@@ -164,6 +164,7 @@ class MainApp(tk.Tk):
         self.selected_df_value = tk.StringVar(
             value=""
         )  # the actual values (not visible to the user) that the menu selects
+        self.questions_limit = tk.StringVar(value="")
 
         self.bind("<KeyPress>", self.handle_keypress)
 
@@ -171,7 +172,6 @@ class MainApp(tk.Tk):
         self.show_menu()
 
     def handle_keypress(self, e: tk.Event):
-        print(e.keycode)
         if e.keycode == 13:  # Enter
             if self.state == "MENU":
                 self.transition_to_state("ANSWERING")
@@ -234,12 +234,16 @@ class MainApp(tk.Tk):
                 command=lambda key=key: self.selected_df_value.set(key),
             )
 
-        menubutton.pack()
+        menubutton.grid(row=0, column=0, columnspan=2)
+
+        tk.Label(frame, text="Kérdés limit:").grid(row=1, column=0)
+        tk.Entry(frame, textvariable=self.questions_limit).grid(row=1, column=1)
+
         tk.Button(
             frame,
             text="Következő",
             command=lambda: self.transition_to_state("ANSWERING"),
-        ).pack()
+        ).grid(row=2, column=0, columnspan=2)
 
     def show_question(self, question_idx):
         if question_idx < 0 or question_idx >= len(self.questions):
@@ -258,7 +262,7 @@ class MainApp(tk.Tk):
 
         tk.Label(
             frame,
-            text=f"{self.selected_df_name.get()} ({len(self.questions)} kérdés)",
+            text=f"{self.selected_df_name.get()} ({len(self.questions) if self.questions_limit.get() == '' else min(int(self.questions_limit.get()), len(self.questions))} kérdés)",
             font=("Helvetica", 11),
         ).pack()
         ttk.Separator(frame, orient="horizontal").pack(fill="x", pady=10)
@@ -343,7 +347,11 @@ class MainApp(tk.Tk):
 
     def check_or_next_question(self):
         if self.is_question_checked(self.current_question_idx):
-            if self.current_question_idx == len(self.questions) - 1:
+            if self.current_question_idx >= (
+                len(self.questions) - 1
+                if self.questions_limit.get() == ""
+                else min(int(self.questions_limit.get()) - 1, len(self.questions) - 1)
+            ):
                 self.transition_to_state("FINISHED")
             else:
                 self.show_next_question()
@@ -389,7 +397,10 @@ class MainApp(tk.Tk):
             self.points_label = None
 
             selected_df_value = self.selected_df_value.get()
-            if selected_df_value == "":
+            questions_limit = self.questions_limit.get()
+            if selected_df_value == "" or (
+                questions_limit != "" and not str.isdigit(self.questions_limit.get())
+            ):
                 return
 
             df = self.data[selected_df_value]["df"].sample(frac=1)
