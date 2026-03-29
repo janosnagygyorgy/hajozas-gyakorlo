@@ -168,8 +168,7 @@ class MainApp(tk.Tk):
 
         self.bind("<KeyPress>", self.handle_keypress)
 
-        self.state = "MENU"
-        self.show_menu()
+        self.transition_to_state("MENU")
 
     def handle_keypress(self, e: tk.Event):
         if e.keycode == 13:  # Enter
@@ -307,7 +306,7 @@ class MainApp(tk.Tk):
             for answer_radio_button in self.answer_radio_buttons:
                 if (
                     answer_radio_button.cget("value")
-                    == self.user_answers[self.current_question_idx].get()
+                    == self.user_answers[self.current_question_idx]
                 ):
                     answer_radio_button.select()
             self.highlight_answer()
@@ -370,7 +369,7 @@ class MainApp(tk.Tk):
         self.display_points()
 
     def check_answer(self):
-        self.user_answers.append(self.current_answer)
+        self.user_answers.append(self.current_answer.get())
         correct_answer = self.correct_answers[self.current_question_idx]
         if self.current_answer.get() == correct_answer:
             self.n_correct_answers += 1
@@ -381,9 +380,9 @@ class MainApp(tk.Tk):
         for answer_radio_button in self.answer_radio_buttons:
             answer_radio_button.config(state="disabled")
             if answer_radio_button.cget("value") == correct_answer:
-                answer_radio_button.config(bg="green")
+                answer_radio_button.config(bg="lightgreen")
             else:
-                answer_radio_button.config(bg="red")
+                answer_radio_button.config(bg="lightcoral")
 
     def display_points(self):
         self.points_label.config(text=f"{self.n_correct_answers}/{self.n_answers}")
@@ -398,8 +397,10 @@ class MainApp(tk.Tk):
 
             selected_df_value = self.selected_df_value.get()
             questions_limit = self.questions_limit.get()
-            if selected_df_value == "" or (
-                questions_limit != "" and not str.isdigit(self.questions_limit.get())
+            if (
+                selected_df_value == ""
+                or (not str.isdigit(questions_limit) and questions_limit != "")
+                or (str.isdigit(questions_limit) and int(questions_limit) < 1)
             ):
                 return
 
@@ -417,10 +418,14 @@ class MainApp(tk.Tk):
             self.show_question(self.current_question_idx)
 
         elif state == "MENU":
+            if self.state == "MENU":
+                return
             self.state = "MENU"
             self.show_menu()
 
         elif state == "FINISHED":
+            if self.state == "FINISHED":
+                return
             self.state = "FINISHED"
             self.show_finish_screen()
             if not (self.state == "ANSWERING" or self.state == "CHECKING"):
@@ -462,7 +467,11 @@ class MainApp(tk.Tk):
         return -1
 
     def select_radio_button(self, index):
-        if index < 0 or index >= len(self.answer_radio_buttons):
+        if (
+            index < 0
+            or index >= len(self.answer_radio_buttons)
+            or self.is_question_checked(self.current_question_idx)
+        ):
             return
         self.answer_radio_buttons[index].select()
 
