@@ -158,8 +158,6 @@ class MainApp(tk.Tk):
 
         self.data = data
 
-        self.images_root = None
-        self.df = None
         self.selected_df_name = tk.StringVar(
             value="Válassz témát"
         )  # only used to display user-facing options in the main menu
@@ -167,8 +165,52 @@ class MainApp(tk.Tk):
             value=""
         )  # the actual values (not visible to the user) that the menu selects
 
+        self.bind("<KeyPress>", self.handle_keypress)
+
         self.state = "MENU"
         self.show_menu()
+
+    def handle_keypress(self, e: tk.Event):
+        print(e.keycode)
+        if e.keycode == 13:  # Enter
+            if self.state == "MENU":
+                self.transition_to_state("ANSWERING")
+            elif self.state == "ANSWERING":
+                self.check_or_next_question()
+            elif self.state == "FINISHED":
+                self.transition_to_state("MENU")
+        elif e.keycode == 37:  # Left arrow
+            if self.state == "ANSWERING":
+                self.show_previous_question()
+        elif e.keycode == 39:  # Right arrow
+            if self.state == "ANSWERING":
+                self.check_or_next_question()
+        elif (e.keycode >= 49 and e.keycode <= 58) or (
+            e.keycode >= 97 and e.keycode <= 105
+        ):  # Numbers 1-9 (number row/numpad)
+            if self.state != "ANSWERING":
+                return
+            index = int(e.char) - 1
+            self.select_radio_button(index)
+        elif e.keycode == 38:  # Up
+            if self.state != "ANSWERING":
+                return
+            index = self.selected_answer_index
+            index = (
+                (index - 1) % self.n_answer_options
+                if index >= 0
+                else (self.n_answer_options - 1)
+            )
+            self.select_radio_button(index)
+        elif e.keycode == 40:  # Down
+            if self.state != "ANSWERING":
+                return
+            index = (self.selected_answer_index + 1) % self.n_answer_options
+            self.select_radio_button(index)
+        elif e.keycode == 27:  # Escape
+            if self.state != "ANSWERING":
+                return
+            self.transition_to_state("FINISHED")
 
     def show_menu(self):
         self.clear_container()
@@ -258,7 +300,6 @@ class MainApp(tk.Tk):
             answer_radio_button.pack()
 
         if self.is_question_checked(self.current_question_idx):
-            # TODO: change this to select_radio_button
             for answer_radio_button in self.answer_radio_buttons:
                 if (
                     answer_radio_button.cget("value")
@@ -278,6 +319,10 @@ class MainApp(tk.Tk):
         )
         self.points_label.pack()
 
+    def show_overview(self):
+        # TODO: create overview screen
+        pass
+
     def show_finish_screen(self):
         self.clear_container()
         frame = tk.Frame(self.container)
@@ -291,12 +336,17 @@ class MainApp(tk.Tk):
             frame, text="Következő", command=lambda: self.transition_to_state("MENU")
         ).pack()
 
+        # TODO: create overview of user answers
+
     def is_question_checked(self, question_idx):
         return question_idx < self.n_answers
 
     def check_or_next_question(self):
         if self.is_question_checked(self.current_question_idx):
-            self.show_next_question()
+            if self.current_question_idx == len(self.questions) - 1:
+                self.transition_to_state("FINISHED")
+            else:
+                self.show_next_question()
         else:
             self.check_and_highlight_answer()
 
@@ -387,6 +437,23 @@ class MainApp(tk.Tk):
             image_filenames.append(image_filename)
 
         return questions, answer_options, correct_answers, image_filenames
+
+    @property
+    def selected_answer_index(self):
+        if self.state != "ANSWERING":
+            return -1
+        answer_options = self.answer_options[self.current_question_idx]
+        for i, answer_option in enumerate(
+            filter(lambda x: not pd.isna(x), answer_options)
+        ):
+            if answer_option == self.current_answer.get():
+                return i
+        return -1
+
+    def select_radio_button(self, index):
+        if index < 0 or index >= len(self.answer_radio_buttons):
+            return
+        self.answer_radio_buttons[index].select()
 
     def clear_container(self):
         for widget in self.container.winfo_children():
